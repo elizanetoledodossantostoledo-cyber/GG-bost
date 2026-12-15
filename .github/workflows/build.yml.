@@ -1,0 +1,333 @@
+name: BLACK AIM BOOST
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Criar o projeto
+        run: |
+          set -e
+          mkdir -p 'BLACK_AIM_BOOST'
+          cat > 'BLACK_AIM_BOOST/build.gradle' <<'FIM_ARQ'
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+              id 'org.jetbrains.kotlin.android' version '1.9.24' apply false
+          }
+          FIM_ARQ
+          mkdir -p 'BLACK_AIM_BOOST'
+          cat > 'BLACK_AIM_BOOST/gradle.properties' <<'FIM_ARQ'
+          org.gradle.jvmargs=-Xmx2g
+          FIM_ARQ
+          mkdir -p 'BLACK_AIM_BOOST'
+          cat > 'BLACK_AIM_BOOST/settings.gradle' <<'FIM_ARQ'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "BlackAimBoost"
+          include ':app'
+          FIM_ARQ
+          mkdir -p 'BLACK_AIM_BOOST/app'
+          cat > 'BLACK_AIM_BOOST/app/build.gradle' <<'FIM_ARQ'
+          plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android' }
+          android {
+              namespace 'com.blackaim.boost'
+              compileSdk 34
+              defaultConfig { applicationId 'com.blackaim.boost'; minSdk 26; targetSdk 34; versionCode 1; versionName '1.0' }
+              compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+              kotlinOptions { jvmTarget = '17' }
+          }
+          FIM_ARQ
+          mkdir -p 'BLACK_AIM_BOOST/app/src/main'
+          cat > 'BLACK_AIM_BOOST/app/src/main/AndroidManifest.xml' <<'FIM_ARQ'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+            <queries>
+              <package android:name="com.dts.freefireth"/>
+              <package android:name="com.dts.freefiremax"/>
+            </queries>
+            <application android:label="BLACK AIM BOOST" android:icon="@drawable/icon"
+                android:theme="@android:style/Theme.Material.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="portrait">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+              <service android:name=".FpsService" android:exported="false" android:foregroundServiceType="specialUse">
+                <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Contador de quadros flutuante"/>
+              </service>
+            </application>
+          </manifest>
+          FIM_ARQ
+          mkdir -p 'BLACK_AIM_BOOST/app/src/main/java/com/blackaim/boost'
+          cat > 'BLACK_AIM_BOOST/app/src/main/java/com/blackaim/boost/FpsService.kt' <<'FIM_ARQ'
+          package com.blackaim.boost
+
+          import android.app.*
+          import android.content.Intent
+          import android.content.pm.ServiceInfo
+          import android.graphics.Color
+          import android.graphics.PixelFormat
+          import android.os.Build
+          import android.os.IBinder
+          import android.provider.Settings
+          import android.view.*
+          import android.widget.TextView
+
+          class FpsService : Service(), Choreographer.FrameCallback {
+              companion object { var ativo = false }
+              private var view: TextView? = null
+              private var inicio = 0L
+              private var quadros = 0
+              override fun onBind(i: Intent?): IBinder? = null
+
+              override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
+                  val nm = getSystemService(NotificationManager::class.java)
+                  nm.createNotificationChannel(NotificationChannel("fps", "Contador", NotificationManager.IMPORTANCE_LOW))
+                  val parar = PendingIntent.getService(this, 0, Intent(this, FpsService::class.java).setAction("PARAR"), PendingIntent.FLAG_IMMUTABLE)
+                  val n = Notification.Builder(this, "fps").setSmallIcon(R.drawable.icon)
+                      .setContentTitle("BLACK AIM BOOST").setContentText("Toque para desligar o contador")
+                      .setContentIntent(parar).build()
+                  if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                  else startForeground(1, n)
+                  if (i?.action == "PARAR" || !Settings.canDrawOverlays(this)) { stopSelf(); return START_NOT_STICKY }
+                  remover()
+                  val pos = getSharedPreferences("cfg", MODE_PRIVATE).getInt("pos", 0)
+                  val p = WindowManager.LayoutParams(-2, -2, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                      PixelFormat.TRANSLUCENT)
+                  p.gravity = (if (pos < 2) Gravity.TOP else Gravity.BOTTOM) or (if (pos % 2 == 0) Gravity.START else Gravity.END)
+                  p.x = 24; p.y = 24
+                  p.alpha = 0.8f
+                  view = TextView(this).apply {
+                      text = "TELA -- fps"; textSize = 11f; setTextColor(Color.RED)
+                      setBackgroundColor(0xAA000000.toInt()); setPadding(14, 6, 14, 6)
+                  }
+                  getSystemService(WindowManager::class.java).addView(view, p)
+                  ativo = true; inicio = 0L
+                  Choreographer.getInstance().postFrameCallback(this)
+                  return START_NOT_STICKY
+              }
+
+              override fun doFrame(t: Long) {
+                  if (inicio == 0L) { inicio = t; quadros = 0 } else quadros++
+                  if (t - inicio >= 1_000_000_000L) {
+                      view?.text = "TELA ${Math.round(quadros * 1e9 / (t - inicio))} fps"
+                      inicio = t; quadros = 0
+                  }
+                  Choreographer.getInstance().postFrameCallback(this)
+              }
+
+              private fun remover() {
+                  Choreographer.getInstance().removeFrameCallback(this)
+                  view?.let { getSystemService(WindowManager::class.java).removeView(it) }
+                  view = null; ativo = false
+              }
+              override fun onDestroy() { remover(); super.onDestroy() }
+          }
+          FIM_ARQ
+          mkdir -p 'BLACK_AIM_BOOST/app/src/main/java/com/blackaim/boost'
+          cat > 'BLACK_AIM_BOOST/app/src/main/java/com/blackaim/boost/MainActivity.kt' <<'FIM_ARQ'
+          package com.blackaim.boost
+
+          import android.app.*
+          import android.content.*
+          import android.graphics.drawable.GradientDrawable
+          import android.net.Uri
+          import android.os.*
+          import android.provider.Settings
+          import android.view.*
+          import android.widget.*
+
+          class MainActivity : Activity() {
+              private val RED = 0xFFE10600.toInt()
+              private val GRAY = 0xFF9A9A9A.toInt()
+              private val nomes = listOf("Geral", "Red Dot", "Mira 2x", "Mira 4x", "AWM")
+              private val base = listOf(170, 160, 145, 130, 80)
+              private val prefs by lazy { getSharedPreferences("cfg", MODE_PRIVATE) }
+              private lateinit var corpo: LinearLayout
+              private var aba = 0
+
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  val splash = coluna().apply { gravity = Gravity.CENTER; setBackgroundColor(-16777216) }
+                  val logo = texto("⌖\nBLACK AIM BOOST", 30f, RED).apply { gravity = Gravity.CENTER; alpha = 0f; scaleX = .6f; scaleY = .6f }
+                  splash.addView(logo)
+                  splash.addView(ProgressBar(this))
+                  splash.addView(texto("Carregando...", 14f, GRAY).apply { gravity = Gravity.CENTER })
+                  setContentView(splash)
+                  logo.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(900)
+                  splash.postDelayed({ montar() }, 1600)
+              }
+
+              override fun onResume() { super.onResume(); if (::corpo.isInitialized) mostrar() }
+
+              private fun montar() {
+                  val raiz = coluna().apply { setBackgroundColor(-16777216) }
+                  raiz.addView(texto("BLACK AIM BOOST", 22f, RED))
+                  raiz.addView(botao("▶ ABRIR FREE FIRE") {
+                      jogo()?.let { abrir(packageManager.getLaunchIntentForPackage(it)!!) } ?: aviso("Free Fire não encontrado")
+                  })
+                  val barra = LinearLayout(this)
+                  listOf("MIRA", "SISTEMA", "FPS", "AJUSTES").forEachIndexed { i, n ->
+                      barra.addView(botao(n) { aba = i; mostrar() }.apply { textSize = 11f }, LinearLayout.LayoutParams(0, -2, 1f))
+                  }
+                  raiz.addView(barra)
+                  corpo = coluna()
+                  raiz.addView(ScrollView(this).apply { addView(corpo) })
+                  setContentView(raiz)
+                  mostrar()
+              }
+
+              private fun mostrar() {
+                  corpo.removeAllViews()
+                  when (aba) { 0 -> mira(); 1 -> sistema(); 2 -> fps(); else -> ajustes() }
+                  corpo.alpha = 0f
+                  corpo.animate().alpha(1f).setDuration(250)
+              }
+
+              private fun valor(i: Int) = prefs.getInt("s$i", base[i])
+              private fun gravar(v: List<Int>) {
+                  val e = prefs.edit()
+                  v.forEachIndexed { i, x -> e.putInt("s$i", x.coerceIn(0, 200)) }
+                  e.apply(); mostrar()
+              }
+
+              private fun mira() {
+                  titulo("CALIBRAÇÃO • META 70% CAPA")
+                  nota("70% é uma meta de treino, não uma garantia. O Android não deixa um app alterar o Free Fire: copie os valores em Ajustes > Sensibilidade, no jogo.")
+                  val barras = nomes.mapIndexed { i, n ->
+                      val t = texto("$n: ${valor(i)}", 16f, -1)
+                      val s = SeekBar(this)
+                      s.max = 200; s.progress = valor(i)
+                      s.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                          override fun onProgressChanged(x: SeekBar?, p: Int, u: Boolean) { t.text = "$n: $p" }
+                          override fun onStartTrackingTouch(x: SeekBar?) {}
+                          override fun onStopTrackingTouch(x: SeekBar?) {}
+                      })
+                      corpo.addView(t); corpo.addView(s); s
+                  }
+                  corpo.addView(botao("SALVAR CONFIGURAÇÃO") {
+                      val e = prefs.edit()
+                      barras.forEachIndexed { i, s -> e.putInt("s$i", s.progress) }
+                      e.apply(); aviso("Salvo!")
+                  })
+                  titulo("GERADOR PERSONALIZADO")
+                  listOf("CONTROLE (mira firme)" to -15, "EQUILIBRADO" to 0, "RÁPIDO (puxada forte)" to 15).forEach { (n, d) ->
+                      corpo.addView(botao(n) {
+                          val ram = ActivityManager.MemoryInfo().also { getSystemService(ActivityManager::class.java).getMemoryInfo(it) }.totalMem
+                          val extra = if (ram < 5_000_000_000L) 8 else 0
+                          gravar(base.map { it + d + extra })
+                      })
+                  }
+                  titulo("AJUSTE PELO TREINO")
+                  nota("Dê 10 tiros na sala de treino e diga o que aconteceu:")
+                  corpo.addView(botao("A MIRA PASSA DA CABEÇA (-5)") { gravar(nomes.indices.map { valor(it) - 5 }) })
+                  corpo.addView(botao("A MIRA FICA NO PEITO (+5)") { gravar(nomes.indices.map { valor(it) + 5 }) })
+              }
+
+              private fun sistema() {
+                  titulo("STATUS DAS OTIMIZAÇÕES")
+                  val m = ActivityManager.MemoryInfo()
+                  getSystemService(ActivityManager::class.java).getMemoryInfo(m)
+                  val d = StatFs(Environment.getDataDirectory().path)
+                  val pm = getSystemService(PowerManager::class.java)
+                  item("RAM livre: ${gb(m.availMem)} de ${gb(m.totalMem)}", !m.lowMemory)
+                  item("Armazenamento livre: ${gb(d.availableBytes)} de ${gb(d.totalBytes)}", d.availableBytes > d.totalBytes / 10)
+                  item("Economia de bateria: " + if (pm.isPowerSaveMode) "LIGADA" else "desligada", !pm.isPowerSaveMode)
+                  if (Build.VERSION.SDK_INT >= 29) item("Temperatura: " + if (pm.currentThermalStatus < 2) "normal" else "aquecendo", pm.currentThermalStatus < 2)
+                  corpo.addView(botao("ABRIR ECONOMIA DE BATERIA") { abrir(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)) })
+                  titulo("CACHE E ARQUIVOS TEMPORÁRIOS")
+                  val cache = cacheDir.walk().filter { it.isFile }.sumOf { it.length() }
+                  nota("Cache deste app: ${cache / 1024} KB. O Android não permite apagar o cache de outros apps. Nenhum arquivo pessoal é tocado.")
+                  corpo.addView(botao("LIMPAR CACHE DESTE APP") { cacheDir.listFiles()?.forEach { it.deleteRecursively() }; mostrar() })
+                  corpo.addView(botao("VER ARMAZENAMENTO DO CELULAR") { abrir(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)) })
+                  jogo()?.let { p ->
+                      corpo.addView(botao("CACHE DO FREE FIRE (Armazenamento > Limpar cache)") {
+                          abrir(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$p")))
+                      })
+                  }
+              }
+
+              private fun fps() {
+                  titulo("DESEMPENHO DA TELA")
+                  @Suppress("DEPRECATION") val tela = windowManager.defaultDisplay
+                  val max = tela.supportedModes.maxOf { it.refreshRate }.toInt()
+                  item("Taxa atual: ${tela.refreshRate.toInt()} Hz", true)
+                  item("Tela suporta 90 Hz: " + sim(max >= 89), max >= 89)
+                  item("Tela suporta 120 Hz: " + sim(max >= 119), max >= 119)
+                  nota("Tela de alta taxa não garante 90/120 FPS no jogo. O app não consegue consultar isso no Free Fire: veja a opção de FPS nos gráficos do jogo.")
+                  corpo.addView(botao("CONFIGURAÇÕES DE TELA") { abrir(Intent(Settings.ACTION_DISPLAY_SETTINGS)) })
+                  titulo("CONTADOR FLUTUANTE")
+                  nota("Mede os quadros da tela percebidos por este contador, NÃO o FPS interno do jogo (o Android bloqueia essa leitura).")
+                  item("Contador: " + if (FpsService.ativo) "ATIVO" else "desligado", FpsService.ativo)
+                  corpo.addView(botao("ATIVAR") { ligar() })
+                  corpo.addView(botao("DESATIVAR") { stopService(Intent(this, FpsService::class.java)); corpo.postDelayed({ mostrar() }, 300) })
+                  listOf("Superior esquerdo", "Superior direito", "Inferior esquerdo", "Inferior direito").forEachIndexed { i, n ->
+                      corpo.addView(botao((if (prefs.getInt("pos", 0) == i) "● " else "○ ") + n) {
+                          prefs.edit().putInt("pos", i).apply()
+                          if (FpsService.ativo) ligar() else mostrar()
+                      })
+                  }
+              }
+
+              private fun ajustes() {
+                  titulo("CONFIGURAÇÕES")
+                  corpo.addView(botao("PERMISSÃO DE SOBREPOSIÇÃO") { permissao() })
+                  corpo.addView(botao("RESTAURAR PADRÕES") {
+                      AlertDialog.Builder(this).setMessage("Restaurar tudo para o padrão?")
+                          .setPositiveButton("Sim") { _, _ -> prefs.edit().clear().apply(); stopService(Intent(this, FpsService::class.java)); mostrar() }
+                          .setNegativeButton("Não", null).show()
+                  })
+                  nota("Versão 1.0 • Sem cheats, sem root e sem alterar arquivos do jogo.")
+              }
+
+              private fun jogo() = listOf("com.dts.freefireth", "com.dts.freefiremax").firstOrNull { packageManager.getLaunchIntentForPackage(it) != null }
+              private fun permissao() = abrir(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+              private fun ligar() {
+                  if (!Settings.canDrawOverlays(this)) return permissao()
+                  startForegroundService(Intent(this, FpsService::class.java))
+                  corpo.postDelayed({ mostrar() }, 300)
+              }
+              private fun abrir(i: Intent) { try { startActivity(i) } catch (e: Exception) { aviso("Indisponível neste aparelho") } }
+              private fun aviso(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+              private fun gb(b: Long) = "%.1f GB".format(b / 1e9)
+              private fun sim(b: Boolean) = if (b) "SIM" else "NÃO"
+              private fun coluna() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 24, 24, 24) }
+              private fun texto(s: String, tam: Float, cor: Int) = TextView(this).apply { text = s; textSize = tam; setTextColor(cor); setPadding(0, 12, 0, 12) }
+              private fun titulo(s: String) = corpo.addView(texto(s, 18f, RED))
+              private fun nota(s: String) = corpo.addView(texto(s, 13f, GRAY))
+              private fun item(s: String, ok: Boolean) = corpo.addView(texto((if (ok) "✔ " else "⚠ ") + s, 15f, if (ok) -1 else RED))
+              private fun botao(s: String, acao: () -> Unit) = Button(this).apply {
+                  text = s; setTextColor(-1); stateListAnimator = null
+                  background = GradientDrawable().apply { setColor(0xFF1C1C1C.toInt()); cornerRadius = 24f; setStroke(2, RED) }
+                  layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(4, 8, 4, 8) }
+                  setOnClickListener { v ->
+                      v.animate().scaleX(.95f).scaleY(.95f).setDuration(70).withEndAction { v.animate().scaleX(1f).scaleY(1f); acao() }
+                  }
+              }.also { b ->
+                  if (s == "SALVAR CONFIGURAÇÃO") (b.background as GradientDrawable).setColor(RED)
+              }
+
+              override fun onPostCreate(b: Bundle?) {
+                  super.onPostCreate(b)
+                  window.statusBarColor = -16777216
+                  window.navigationBarColor = -16777216
+              }
+          }
+          FIM_ARQ
+          mkdir -p 'BLACK_AIM_BOOST/app/src/main/res/drawable'
+          cat > 'BLACK_AIM_BOOST/app/src/main/res/drawable/icon.xml' <<'FIM_ARQ'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+            <path android:fillColor="#000000" android:pathData="M0,0h108v108h-108z"/>
+            <path android:strokeColor="#E10600" android:strokeWidth="6" android:pathData="M54,26a28,28 0,1 1,-0.1 0z M54,14v26 M54,68v26 M14,54h26 M68,54h26"/>
+          </vector>
+          FIM_ARQ
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - run: gradle -p BLACK_AIM_BOOST assembleDebug
+      - uses: actions/upload-artifact@v4
+        with: { name: BlackAimBoost-APK, path: BLACK_AIM_BOOST/app/build/outputs/apk/debug/app-debug.apk }
